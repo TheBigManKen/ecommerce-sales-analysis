@@ -60,6 +60,9 @@ def summary_stats(df):
     """Print key business metrics."""
     total_rev = df["net_revenue"].sum()
     total_orders = len(df)
+    # Average order value here means the average of orders that were NOT returned.
+    # Including returned orders at zero would give a different and lower number; both
+    # are defensible, so say which one this is rather than leaving it implied.
     avg_order = df["net_revenue"][df["net_revenue"] > 0].mean()
     unique_products = df["product_name"].nunique()
     return_rate = df["returned"].mean() * 100
@@ -70,7 +73,7 @@ def summary_stats(df):
     print("="*50)
     print(f"  Total Net Revenue:    ${total_rev:,.2f}")
     print(f"  Total Orders:         {total_orders:,}")
-    print(f"  Avg Order Value:      ${avg_order:.2f}")
+    print(f"  Avg Order Value:      ${avg_order:.2f}  (non-returned orders)")
     print(f"  Unique Products:      {unique_products}")
     print(f"  Return Rate:          {return_rate:.1f}%")
     print(f"  Avg Customer Rating:  {avg_rating:.2f}/5.0")
