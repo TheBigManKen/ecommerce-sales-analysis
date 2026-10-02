@@ -40,12 +40,13 @@ def load_and_clean(path="data/sales_data_2024.csv"):
     # Clean types
     df["returned"] = df["returned"].astype(bool)
     df["customer_rating"] = pd.to_numeric(df["customer_rating"], errors="coerce")
-    df["promotion"] = df["promotion"].replace("", "No Promo")
+    # read_csv turns empty CSV fields into NaN, not "", so the old replace("", ...)
+    # never matched and the nulls stayed in. fillna is what was meant.
+    df["promotion"] = df["promotion"].fillna("No Promo")
 
     # Net revenue (subtract returns)
-    df["net_revenue"] = df.apply(
-        lambda r: 0 if r["returned"] else r["total_revenue"], axis=1
-    )
+    # apply(axis=1) is a Python loop over rows; where() is the vectorised form.
+    df["net_revenue"] = df["total_revenue"].where(~df["returned"], 0)
 
     print(f"Loaded {len(df)} orders | Date range: {df['order_date'].min().date()} → {df['order_date'].max().date()}")
     print(f"Columns: {list(df.columns)}")
@@ -201,23 +202,43 @@ def plot_top_products(df):
 
 
 def plot_seasonal_heatmap(df):
-    """Weekly revenue heatmap showing seasonal patterns."""
-    weekly = df.groupby("week_num")["net_revenue"].sum().reset_index()
+    """Revenue by month and weekday.
 
-    # Reshape into month-like grid (7 cols)
-    weeks = weekly["net_revenue"].values
-    n_rows = (len(weeks) + 6) // 7
-    padded = np.pad(weeks, (0, n_rows*7 - len(weeks)), constant_values=np.nan)
-    grid = padded.reshape(n_rows, 7)
+    The previous version folded 52 weekly totals into an arbitrary 8x7 grid and
+    labelled the axes "Week Block" and "Period". Neither corresponded to anything:
+    week 1 sat next to week 2 because of the reshape, not because they were related.
+    A heatmap promises two meaningful dimensions, so give it two. Month down the
+    side and weekday across shows both the seasonal run-up and the weekday effect,
+    which is what the chart was reaching for.
+    """
+    order_days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    pivot = (df.pivot_table(index="month_name", columns="day_of_week",
+                            values="net_revenue", aggfunc="sum", observed=True)
+               .reindex(columns=order_days))
+    month_order = (df.sort_values("month")["month_name"].drop_duplicates().tolist())
+    pivot = pivot.reindex(month_order)
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-    im = ax.imshow(grid, cmap="YlOrRd", aspect="auto")
-    ax.set_title("Weekly Revenue Heatmap — 2024", fontsize=16, fontweight="bold", pad=16)
-    ax.set_xlabel("Week Block")
-    ax.set_ylabel("Period")
+    fig, ax = plt.subplots(figsize=(10, 6))
+    im = ax.imshow(pivot.values, cmap="YlOrRd", aspect="auto")
+    ax.set_xticks(range(len(pivot.columns)))
+    ax.set_xticklabels([d[:3] for d in pivot.columns])
+    ax.set_yticks(range(len(pivot.index)))
+    ax.set_yticklabels(pivot.index)
+    ax.set_title("Revenue by Month and Weekday — 2024", fontsize=16, fontweight="bold", pad=16)
+    ax.set_xlabel("Day of week")
+    ax.set_ylabel("Month")
+    ax.grid(False)
 
-    cbar = plt.colorbar(im, ax=ax, format=mticker.FuncFormatter(lambda x, _: f"${x/1000:.0f}K"))
-    cbar.set_label("Weekly Revenue")
+    vmax = np.nanmax(pivot.values)
+    for i in range(pivot.shape[0]):
+        for j in range(pivot.shape[1]):
+            v = pivot.values[i, j]
+            if not np.isnan(v):
+                ax.text(j, i, f"{v/1000:.1f}", ha="center", va="center", fontsize=8,
+                        color="white" if v > vmax * 0.6 else "#333")
+
+    cbar = plt.colorbar(im, ax=ax, format=mticker.FuncFormatter(lambda x, _: f"${x/1000:.1f}K"))
+    cbar.set_label("Revenue (cell labels in $K)")
 
     plt.tight_layout()
     plt.savefig(VIZ_DIR / "05_seasonal_heatmap.png", dpi=150, bbox_inches="tight")
